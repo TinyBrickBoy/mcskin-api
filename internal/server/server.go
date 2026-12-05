@@ -10,7 +10,9 @@ import (
 	"image/png"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/tinybrickboy/mcskins/internal/mojang"
@@ -21,6 +23,8 @@ const (
 	defaultSize = 128
 	maxSize     = 512
 )
+
+var validPlayer = regexp.MustCompile(`^[a-zA-Z0-9_]{1,25}$`)
 
 // Server holds dependencies for the HTTP handlers.
 type Server struct {
@@ -55,9 +59,29 @@ func (s *Server) Routes() http.Handler {
 
 type renderFunc func(img image.Image, size int) ([]byte, error)
 
+func validPlayerName(p string) bool {
+	if validPlayer.MatchString(p) {
+		return true
+	}
+	clean := strings.ReplaceAll(strings.ReplaceAll(p, "-", ""), " ", "")
+	if len(clean) == 32 {
+		for _, r := range clean {
+			if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 func (s *Server) handleImage(fn renderFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		player := r.PathValue("player")
+		if !validPlayerName(player) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid player name"})
+			return
+		}
 		skin, err := s.mc.Skin(r.Context(), player)
 		if err != nil {
 			s.writeErr(w, err)
@@ -78,6 +102,10 @@ func (s *Server) handleImage(fn renderFunc) http.HandlerFunc {
 }
 
 func (s *Server) handleSkin(w http.ResponseWriter, r *http.Request) {
+	if !validPlayerName(r.PathValue("player")) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid player name"})
+		return
+	}
 	skin, err := s.mc.Skin(r.Context(), r.PathValue("player"))
 	if err != nil {
 		s.writeErr(w, err)
@@ -91,6 +119,10 @@ func (s *Server) handleSkin(w http.ResponseWriter, r *http.Request) {
 // the flat renders it needs the slim flag for correct arm width, so it has its
 // own handler instead of going through handleImage.
 func (s *Server) handle3DPfp(w http.ResponseWriter, r *http.Request) {
+	if !validPlayerName(r.PathValue("player")) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid player name"})
+		return
+	}
 	skin, err := s.mc.Skin(r.Context(), r.PathValue("player"))
 	if err != nil {
 		s.writeErr(w, err)
@@ -165,7 +197,7 @@ func (s *Server) writeErr(w http.ResponseWriter, err error) {
 
 func writePNG(w http.ResponseWriter, data []byte) {
 	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Cache-Control", "public, max-age=300")
 	_, _ = w.Write(data)
 }
 

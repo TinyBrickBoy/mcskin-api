@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	nurl "net/url"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -53,7 +53,7 @@ type profile struct {
 func New(proxies []string) *Client {
 	egress := []*http.Client{{Timeout: 8 * time.Second}} // [0] = direct
 	for _, p := range proxies {
-		u, err := nurl.Parse(strings.TrimSpace(p))
+		u, err := url.Parse(strings.TrimSpace(p))
 		if err != nil || u.Host == "" {
 			continue
 		}
@@ -81,6 +81,9 @@ func (c *Client) Skin(ctx context.Context, player string) (*Skin, error) {
 	if texURL == "" {
 		return defaultSkin(id), nil
 	}
+	if !isTextureURL(texURL) {
+		return nil, fmt.Errorf("mojang: unexpected texture host: %s", texURL)
+	}
 	png, err := c.fetch(ctx, texURL)
 	if err != nil {
 		return nil, err
@@ -95,7 +98,7 @@ func (c *Client) resolveUUID(ctx context.Context, player string) (string, error)
 	if isUUID(clean) {
 		return clean, nil
 	}
-	u := "https://api.mojang.com/users/profiles/minecraft/" + url(player)
+	u := "https://api.mojang.com/users/profiles/minecraft/" + url.PathEscape(player)
 	body, status, err := c.get(ctx, u)
 	if err != nil {
 		return "", err
@@ -248,8 +251,6 @@ func isUUID(s string) bool {
 	return true
 }
 
-// url percent-encodes a path segment minimally (Mojang names are safe ASCII,
-// but guard against odd input).
-func url(s string) string {
-	return strings.ReplaceAll(strings.TrimSpace(s), " ", "%20")
+func isTextureURL(u string) bool {
+	return strings.HasPrefix(u, "https://textures.minecraft.net/")
 }
