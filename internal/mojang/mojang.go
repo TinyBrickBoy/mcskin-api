@@ -1,6 +1,5 @@
 // Package mojang resolves Minecraft usernames/UUIDs to player skins via the
-// official Mojang APIs, with a sane default skin fallback. Every request hits
-// Mojang fresh — nothing is cached.
+// official Mojang APIs, with a sane default skin fallback and a TTL cache.
 package mojang
 
 import (
@@ -36,13 +35,15 @@ type Skin struct {
 // Client talks to the Mojang APIs. The zero value is not usable; use New.
 type Client struct {
 	egress []*http.Client // ordered: [0] is direct, rest via proxies
+	cache  *cache
 }
 
 type profile struct {
 	ID string
 }
 
-// New returns a Client. Nothing is cached: every call resolves against Mojang.
+// New returns a Client that caches resolved skins for cacheTTL. A TTL of zero
+// disables caching; every call then resolves against Mojang directly.
 //
 // proxies is an ordered list of proxy URLs (e.g. "socks5://10.0.0.2:1080" or
 // "http://user:pass@host:3128"). They form the node's own proxy network: every
@@ -50,7 +51,7 @@ type profile struct {
 // same request is retried through each proxy in turn. Each proxy egresses from a
 // different IP, so it carries its own rate-limit budget. Unparseable entries are
 // skipped. Any scheme supported by net/http (http, https, socks5) works.
-func New(proxies []string) *Client {
+func New(proxies []string, cacheTTL time.Duration) *Client {
 	egress := []*http.Client{{Timeout: 8 * time.Second}} // [0] = direct
 	for _, p := range proxies {
 		u, err := url.Parse(strings.TrimSpace(p))
@@ -62,7 +63,17 @@ func New(proxies []string) *Client {
 			Transport: &http.Transport{Proxy: http.ProxyURL(u)},
 		})
 	}
-	return &Client{egress: egress}
+	c := &Client{egress: egress, cache: newCache(cacheTTL)}
+	go c.evictLoop()
+	return c
+}
+
+func (c *Client) evictLoop() {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for range t.C {
+		c.cache.evict()
+	}
 }
 
 // Skin resolves player (username or UUID, with or without dashes) and returns
@@ -70,6 +81,24 @@ func New(proxies []string) *Client {
 // none. If Mojang rate-limits the direct egress, the request is retried through
 // the configured proxies (see New).
 func (c *Client) Skin(ctx context.Context, player string) (*Skin, error) {
+	key := strings.ToLower(strings.TrimSpace(player))
+	key = strings.ReplaceAll(key, "-", "")
+
+	if c.cache.ttl > 0 {
+		if skin, err, ok := c.cache.get(key); ok {
+			return skin, err
+		}
+	}
+
+	skin, err := c.fetchSkin(ctx, player)
+
+	if c.cache.ttl > 0 {
+		c.cache.set(key, skin, err)
+	}
+	return skin, err
+}
+
+func (c *Client) fetchSkin(ctx context.Context, player string) (*Skin, error) {
 	id, err := c.resolveUUID(ctx, player)
 	if err != nil {
 		return nil, err

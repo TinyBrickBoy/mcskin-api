@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -20,11 +21,13 @@ func main() {
 
 	addr := env("MCSKINS_ADDR", ":8080")
 	proxies := envList("MCSKINS_PROXIES")
+	cacheTTL := envDuration("MCSKINS_CACHE_TTL", 60*time.Second)
 
 	srv := &http.Server{
 		Addr: addr,
 		Handler: server.New(server.Config{
-			Proxies: proxies,
+			Proxies:  proxies,
+			CacheTTL: cacheTTL,
 		}, log).Routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -32,7 +35,7 @@ func main() {
 	}
 
 	go func() {
-		log.Info("listening", "addr", addr, "proxies", len(proxies))
+		log.Info("listening", "addr", addr, "proxies", len(proxies), "cache_ttl", cacheTTL)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error("server failed", "err", err)
 			os.Exit(1)
@@ -49,6 +52,20 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Error("shutdown error", "err", err)
 	}
+}
+
+func envDuration(key string, def time.Duration) time.Duration {
+	v := os.Getenv(key)
+	if v == "" {
+		return def
+	}
+	if secs, err := strconv.Atoi(v); err == nil {
+		return time.Duration(secs) * time.Second
+	}
+	if d, err := time.ParseDuration(v); err == nil {
+		return d
+	}
+	return def
 }
 
 func env(key, def string) string {

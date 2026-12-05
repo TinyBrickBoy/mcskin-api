@@ -34,12 +34,13 @@ type Server struct {
 
 // Config configures a Server.
 type Config struct {
-	Proxies []string // proxy URLs for 429 fallback (socks5/http)
+	Proxies  []string      // proxy URLs for 429 fallback (socks5/http)
+	CacheTTL time.Duration // TTL for cached Mojang responses (0 = no cache)
 }
 
 // New builds a Server with a Mojang client from cfg.
 func New(cfg Config, log *slog.Logger) *Server {
-	return &Server{mc: mojang.New(cfg.Proxies), log: log}
+	return &Server{mc: mojang.New(cfg.Proxies, cfg.CacheTTL), log: log}
 }
 
 // Routes returns the configured http.Handler.
