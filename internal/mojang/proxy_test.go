@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // rtFunc adapts a function to an http.RoundTripper.
@@ -25,7 +26,7 @@ func egressClient(status int, body string) *http.Client {
 }
 
 func TestNewCountsProxies(t *testing.T) {
-	c := New([]string{"socks5://10.0.0.2:1080", "  ", "http://h:3128", "://bad"})
+	c := New([]string{"socks5://10.0.0.2:1080", "  ", "http://h:3128", "://bad"}, 0)
 	// direct + the two parseable proxies (blank and "://bad" are skipped)
 	if got := len(c.egress); got != 3 {
 		t.Fatalf("egress count = %d, want 3", got)
@@ -33,7 +34,7 @@ func TestNewCountsProxies(t *testing.T) {
 }
 
 func TestGetUsesDirectFirst(t *testing.T) {
-	c := New(nil)
+	c := New(nil, 0)
 	c.egress = []*http.Client{egressClient(http.StatusOK, "direct"), egressClient(http.StatusOK, "proxy")}
 	body, status, err := c.get(context.Background(), "http://x")
 	if err != nil || status != http.StatusOK || string(body) != "direct" {
@@ -42,7 +43,7 @@ func TestGetUsesDirectFirst(t *testing.T) {
 }
 
 func TestGetRotatesPastRateLimit(t *testing.T) {
-	c := New(nil)
+	c := New(nil, 0)
 	c.egress = []*http.Client{
 		egressClient(http.StatusTooManyRequests, ""), // direct is rate-limited
 		egressClient(http.StatusTooManyRequests, ""), // proxy 1 too
@@ -55,7 +56,7 @@ func TestGetRotatesPastRateLimit(t *testing.T) {
 }
 
 func TestGetAllRateLimitedReturns429(t *testing.T) {
-	c := New(nil)
+	c := New(nil, 0)
 	c.egress = []*http.Client{
 		egressClient(http.StatusTooManyRequests, ""),
 		egressClient(http.StatusTooManyRequests, ""),
@@ -66,11 +67,23 @@ func TestGetAllRateLimitedReturns429(t *testing.T) {
 	}
 }
 
+func TestCacheHit(t *testing.T) {
+	calls := 0
+	c := New(nil, 5*time.Second)
+	c.egress = []*http.Client{egressClient(http.StatusOK, "ok")}
+	c.cache.set("testkey", &Skin{PNG: []byte("cached"), Model: "classic"}, nil)
+	skin, err, ok := c.cache.get("testkey")
+	if !ok || err != nil || string(skin.PNG) != "cached" {
+		t.Fatalf("cache miss: ok=%v err=%v", ok, err)
+	}
+	_ = calls
+}
+
 func TestGetSkipsUnreachableEgress(t *testing.T) {
 	boom := &http.Client{Transport: rtFunc(func(r *http.Request) (*http.Response, error) {
 		return nil, io.ErrUnexpectedEOF // proxy down
 	})}
-	c := New(nil)
+	c := New(nil, 0)
 	c.egress = []*http.Client{boom, egressClient(http.StatusOK, "recovered")}
 	body, status, err := c.get(context.Background(), "http://x")
 	if err != nil || status != http.StatusOK || string(body) != "recovered" {
