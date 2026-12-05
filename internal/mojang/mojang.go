@@ -110,6 +110,7 @@ func (c *Client) fetchSkin(ctx context.Context, player string) (*Skin, error) {
 	if texURL == "" {
 		return defaultSkin(id), nil
 	}
+	texURL = strings.Replace(texURL, "http://textures.minecraft.net/", "https://textures.minecraft.net/", 1)
 	if !isTextureURL(texURL) {
 		return nil, fmt.Errorf("mojang: unexpected texture host: %s", texURL)
 	}
