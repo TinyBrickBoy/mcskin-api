@@ -191,6 +191,48 @@ func TestTiny3DOpaqueOverlay(t *testing.T) {
 	}
 }
 
+func TestTiny3DLegacyFaceVisible(t *testing.T) {
+	// Legacy 64x32 skin with a bright red face (8,8)-(16,16) and green top (8,0)-(16,8).
+	// The rendered image must contain red pixels (the face), not green (the top).
+	skin := image.NewNRGBA(image.Rect(0, 0, 64, 32))
+	for y := 0; y < 8; y++ {
+		for x := 8; x < 16; x++ {
+			skin.SetNRGBA(x, y, color.NRGBA{G: 255, A: 255}) // top = green
+		}
+	}
+	for y := 8; y < 16; y++ {
+		for x := 8; x < 16; x++ {
+			skin.SetNRGBA(x, y, color.NRGBA{R: 255, A: 255}) // face = red
+		}
+	}
+	out, err := Tiny3D(skin, 128, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := decode(t, out)
+	var redPx, greenPx int
+	for y := 0; y < 128; y++ {
+		for x := 0; x < 128; x++ {
+			r, g, _, a := img.At(x, y).RGBA()
+			if a == 0 {
+				continue
+			}
+			if r>>8 > 100 && g>>8 < 50 {
+				redPx++
+			}
+			if g>>8 > 100 && r>>8 < 50 {
+				greenPx++
+			}
+		}
+	}
+	if redPx == 0 {
+		t.Fatal("legacy skin face (red) not visible in render")
+	}
+	if greenPx > redPx {
+		t.Fatal("head top (green) dominates over face (red); UV sampling is wrong")
+	}
+}
+
 func TestTiny3DSlimAndLegacy(t *testing.T) {
 	if _, err := Tiny3D(sampleSkin(), 96, true); err != nil {
 		t.Fatalf("slim: %v", err)

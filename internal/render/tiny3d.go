@@ -369,15 +369,15 @@ type texture struct {
 func newTexture(img image.Image) *texture {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
-	t := &texture{w: w, h: h, data: make([]uint8, w*h*4)}
-	if nr, ok := img.(*image.NRGBA); ok {
+	t := &texture{w: atlas, h: atlas, data: make([]uint8, atlas * atlas * 4)}
+	if nr, ok := img.(*image.NRGBA); ok && w == atlas && h == atlas && nr.Stride == atlas*4 {
 		copy(t.data, nr.Pix)
 		return t
 	}
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
+	for y := 0; y < h && y < atlas; y++ {
+		for x := 0; x < w && x < atlas; x++ {
 			c := toNRGBA(img.At(b.Min.X+x, b.Min.Y+y))
-			i := (y*w + x) * 4
+			i := (y*atlas + x) * 4
 			t.data[i+0], t.data[i+1], t.data[i+2], t.data[i+3] = c.R, c.G, c.B, c.A
 		}
 	}
