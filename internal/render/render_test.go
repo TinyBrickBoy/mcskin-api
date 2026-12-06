@@ -170,6 +170,27 @@ func TestTiny3DDimensionsAndContent(t *testing.T) {
 	}
 }
 
+func TestTiny3DOpaqueOverlay(t *testing.T) {
+	out, err := Tiny3D(opaqueOverlaySkin(), 128, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := decode(t, out)
+	hasColor := false
+	for y := 0; y < 128 && !hasColor; y += 2 {
+		for x := 0; x < 128; x += 2 {
+			r, g, _, a := img.At(x, y).RGBA()
+			if a > 0 && (r>>8 > 20 || g>>8 > 20) {
+				hasColor = true
+				break
+			}
+		}
+	}
+	if !hasColor {
+		t.Fatal("Tiny3D: opaque head overlay blacked out the face")
+	}
+}
+
 func TestTiny3DSlimAndLegacy(t *testing.T) {
 	if _, err := Tiny3D(sampleSkin(), 96, true); err != nil {
 		t.Fatalf("slim: %v", err)

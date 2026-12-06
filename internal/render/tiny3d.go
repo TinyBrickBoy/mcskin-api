@@ -39,7 +39,9 @@ func Tiny3D(skin image.Image, size int, slim bool) ([]byte, error) {
 	fov := deg(camFov)
 
 	tex := newTexture(skin)
-	parts := buildParts(slim)
+	legacy := skin.Bounds().Dy() <= 32
+	opaqueHat := fullyOpaque(crop(skin, headOverlay))
+	parts := buildParts(slim, legacy, opaqueHat)
 
 	dist := (radius / math.Sin(fov/2)) * 1.05
 	eye := vec3{
@@ -284,8 +286,11 @@ type part struct {
 func (p part) geom() geometry { return p.g }
 
 // buildParts assembles the big-head humanoid: base + overlay boxes for head,
-// torso, arms and legs. Capes are intentionally omitted.
-func buildParts(slim bool) []part {
+// torso, arms and legs. legacy indicates a 64x32 skin (no second-layer body
+// parts or separate left limbs). opaqueHat skips the head overlay when it is
+// fully opaque, which is a legacy-skin artifact (unused hat layer filled with
+// solid black) rather than a real hat.
+func buildParts(slim, legacy, opaqueHat bool) []part {
 	armW, armX, sleeveW := 3.0, 5.0, 3.5
 	armTexW := 4.0
 	if slim {
@@ -301,20 +306,56 @@ func buildParts(slim bool) []part {
 		return part{g: box(size, origin, texSize), matrix: m, mask: mask}
 	}
 
-	return []part{
-		mk(vec3{8.5, 8.5, 8.5}, [2]float64{0, 0}, vec3{8, 8, 8}, headM, false),
-		mk(vec3{9.3, 9.3, 9.3}, [2]float64{32, 0}, vec3{8, 8, 8}, headM, true),
-		mk(vec3{7, 7, 3.5}, [2]float64{16, 16}, vec3{8, 12, 4}, translate(0, 9.5, 0), false),
-		mk(vec3{7.6, 7.6, 4.1}, [2]float64{16, 32}, vec3{8, 12, 4}, translate(0, 9.5, 0), true),
-		mk(vec3{armW, 6.5, armW}, [2]float64{40, 16}, vec3{armTexW, 12, 4}, translate(-armX, 9.75, 0), false),
-		mk(vec3{sleeveW, 7, sleeveW}, [2]float64{40, 32}, vec3{armTexW, 12, 4}, translate(-armX, 9.75, 0), true),
-		mk(vec3{armW, 6.5, armW}, [2]float64{32, 48}, vec3{armTexW, 12, 4}, translate(armX, 9.75, 0), false),
-		mk(vec3{sleeveW, 7, sleeveW}, [2]float64{48, 48}, vec3{armTexW, 12, 4}, translate(armX, 9.75, 0), true),
-		mk(vec3{3, 6, 3}, [2]float64{0, 16}, vec3{4, 12, 4}, legRM, false),
-		mk(vec3{3.3, 6.4, 3.3}, [2]float64{0, 32}, vec3{4, 12, 4}, legRM, true),
-		mk(vec3{3, 6, 3}, [2]float64{16, 48}, vec3{4, 12, 4}, legLM, false),
-		mk(vec3{3.3, 6.4, 3.3}, [2]float64{0, 48}, vec3{4, 12, 4}, legLM, true),
+	// Left limb texture origins: for legacy skins, reuse the right limb
+	// textures since the left-limb region (y≥48) does not exist.
+	leftArmTex := [2]float64{32, 48}
+	leftSleeveTex := [2]float64{48, 48}
+	leftLegTex := [2]float64{16, 48}
+	leftLegOverTex := [2]float64{0, 48}
+	if legacy {
+		leftArmTex = [2]float64{40, 16}
+		leftSleeveTex = [2]float64{40, 16} // no sleeve on legacy
+		leftLegTex = [2]float64{0, 16}
+		leftLegOverTex = [2]float64{0, 16} // no overlay on legacy
 	}
+
+	parts := []part{
+		mk(vec3{8.5, 8.5, 8.5}, [2]float64{0, 0}, vec3{8, 8, 8}, headM, false),
+	}
+	if !opaqueHat {
+		parts = append(parts, mk(vec3{9.3, 9.3, 9.3}, [2]float64{32, 0}, vec3{8, 8, 8}, headM, true))
+	}
+	parts = append(parts,
+		mk(vec3{7, 7, 3.5}, [2]float64{16, 16}, vec3{8, 12, 4}, translate(0, 9.5, 0), false),
+	)
+	if !legacy {
+		parts = append(parts, mk(vec3{7.6, 7.6, 4.1}, [2]float64{16, 32}, vec3{8, 12, 4}, translate(0, 9.5, 0), true))
+	}
+	parts = append(parts,
+		mk(vec3{armW, 6.5, armW}, [2]float64{40, 16}, vec3{armTexW, 12, 4}, translate(-armX, 9.75, 0), false),
+	)
+	if !legacy {
+		parts = append(parts, mk(vec3{sleeveW, 7, sleeveW}, [2]float64{40, 32}, vec3{armTexW, 12, 4}, translate(-armX, 9.75, 0), true))
+	}
+	parts = append(parts,
+		mk(vec3{armW, 6.5, armW}, leftArmTex, vec3{armTexW, 12, 4}, translate(armX, 9.75, 0), false),
+	)
+	if !legacy {
+		parts = append(parts, mk(vec3{sleeveW, 7, sleeveW}, leftSleeveTex, vec3{armTexW, 12, 4}, translate(armX, 9.75, 0), true))
+	}
+	parts = append(parts,
+		mk(vec3{3, 6, 3}, [2]float64{0, 16}, vec3{4, 12, 4}, legRM, false),
+	)
+	if !legacy {
+		parts = append(parts, mk(vec3{3.3, 6.4, 3.3}, [2]float64{0, 32}, vec3{4, 12, 4}, legRM, true))
+	}
+	parts = append(parts,
+		mk(vec3{3, 6, 3}, leftLegTex, vec3{4, 12, 4}, legLM, false),
+	)
+	if !legacy {
+		parts = append(parts, mk(vec3{3.3, 6.4, 3.3}, leftLegOverTex, vec3{4, 12, 4}, legLM, true))
+	}
+	return parts
 }
 
 /* ------------------------------------------------------------------ texture */
